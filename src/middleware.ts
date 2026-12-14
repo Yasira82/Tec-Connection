@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 // ── Per-app config — adjust for the new app ──────────────────────────
-const PROTECTED_ROUTES  = ['/app', '/dashboard', '/profile', '/settings'];
 const CSRF_SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
 const CSRF_PROTECTED    = [
   '/api/auth/logout',
+  '/api/auth/pi-login', // a sign-in is a state change too (login CSRF)
   '/api/auth/refresh',
   '/api/bff/',          // all BFF routes (payment, orders, …)
   '/api/payment',
@@ -61,15 +62,13 @@ export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const method       = req.method.toUpperCase();
 
-  // ── Page auth guard ──────────────────────────────────────
-  if (PROTECTED_ROUTES.some(r => pathname.startsWith(r))) {
-    const token = req.cookies.get('tec_access_token')?.value;
-    if (!token || token.trim() === '') {
-      const loginUrl = new URL('/', req.url);
-      loginUrl.searchParams.set('redirect', pathname);
-      return NextResponse.redirect(loginUrl);
-    }
-  }
+  // ── No page guard, on purpose (C-123 §7, §9, §11) ─────────────
+  // A guard here sent a session-less visit away — first to `/`, then (for one
+  // deploy, rolled back within minutes) into the Hub's SSO. From the Quest the
+  // app is opened standalone with Pi bound to THIS app (§9); a trip into the
+  // Hub cannot sign in there and never came back. The page shows its own
+  // sign-in state instead, and identity is enforced where it matters: every
+  // BFF route re-checks the session server-side (P6).
 
   // ── Unsafe method → CSRF (double-submit OR first-party origin) ────────
   if (!CSRF_SAFE_METHODS.has(method)) {

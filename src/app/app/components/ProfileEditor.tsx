@@ -14,16 +14,19 @@ import { useEffect, useState } from 'react';
 import { C, goldA, successA } from '@/lib-client/palette';
 import { useTranslation } from '@/lib/i18n';
 import { AvatarUpload } from './AvatarUpload';
+import { refreshMyName } from '@/lib-client/connection/useMyName';
 
 const CATEGORIES = ['builder', 'merchant', 'creator', 'investor', 'mentor', 'other'] as const;
 type Category = (typeof CATEGORIES)[number];
 
 interface MyProfile {
-  username: string; headline: string; category: string;
+  username: string; display_name?: string; headline: string; category: string;
   published: boolean; verified: boolean; featured: boolean;
   hasAvatar?: boolean;
   /** Whether the public page states this person's follower count (C-107 §14.5). */
   showFollowers?: boolean;
+  /** Whether anyone may see this person as ONLINE right now (C-107 §13). */
+  showOnline?: boolean;
 }
 
 const card = {
@@ -47,10 +50,51 @@ const chip = (active: boolean): React.CSSProperties => ({
   borderRadius: 999, padding: '7px 13px', cursor: 'pointer', textTransform: 'capitalize',
 });
 
+/**
+ * One labelled switch. Extracted the moment there were two: the markup was
+ * eleven lines of inline style repeated verbatim, and a second copy is how the
+ * two drift into looking like different controls.
+ *
+ * `on` is `!== false` at every call site rather than a bare boolean — a field an
+ * older backend does not send yet must read as ON, not as "this person turned
+ * it off".
+ */
+function SwitchRow({ label, hint, on, busy, onToggle }: {
+  label: string; hint: string; on: boolean; busy: boolean; onToggle: () => void;
+}) {
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', gap: 12, marginTop: 16,
+      paddingTop: 14, borderTop: `1px solid ${C.border}`,
+    }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 13.5, fontWeight: 700, color: C.text }}>{label}</div>
+        <div style={{ fontSize: 11.5, color: C.subtext, marginTop: 3, lineHeight: 1.5 }}>{hint}</div>
+      </div>
+      <button
+        onClick={onToggle} disabled={busy} aria-pressed={on}
+        style={{
+          width: 46, height: 27, borderRadius: 999, flexShrink: 0, padding: 2,
+          border: `1px solid ${on ? C.gold : C.border}`,
+          background: on ? goldA(0.2) : 'transparent',
+          cursor: busy ? 'not-allowed' : 'pointer',
+          display: 'flex', justifyContent: on ? 'flex-end' : 'flex-start',
+        }}
+      >
+        <span style={{
+          width: 21, height: 21, borderRadius: 999, display: 'block',
+          background: on ? C.gold : C.subtext,
+        }} />
+      </button>
+    </div>
+  );
+}
+
 export function ProfileEditor() {
   const { t } = useTranslation();
   const a = t.app;
   const [me, setMe] = useState<MyProfile | null>(null);
+  const [name, setName] = useState('');
   const [headline, setHeadline] = useState('');
   const [cat, setCat] = useState<Category>('builder');
   const [msg, setMsg] = useState('');
@@ -62,6 +106,7 @@ export function ProfileEditor() {
       .then((j: { profile?: MyProfile } | null) => {
         if (!j?.profile) return;
         setMe(j.profile);
+        setName(j.profile.display_name ?? '');
         setHeadline(j.profile.headline ?? '');
         setCat((CATEGORIES as readonly string[]).includes(j.profile.category) ? (j.profile.category as Category) : 'builder');
       })
@@ -76,7 +121,7 @@ export function ProfileEditor() {
    * along with it. Sending the current value on every save would work today and
    * silently overwrite the stored value the moment the two drift.
    */
-  const save = async (publish: boolean, showFollowers?: boolean) => {
+  const save = async (publish: boolean, showFollowers?: boolean, showOnline?: boolean) => {
     if (saving) return;
     setSaving(true); setMsg('');
     try {
@@ -84,13 +129,21 @@ export function ProfileEditor() {
         method: 'PUT', credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          headline: headline.trim(), category: cat, published: publish,
+          display_name: name.trim(), headline: headline.trim(), category: cat, published: publish,
           ...(typeof showFollowers === 'boolean' && { show_followers: showFollowers }),
+          ...(typeof showOnline === 'boolean' && { show_online: showOnline }),
         }),
       });
       const j = (await res.json().catch(() => ({}))) as { profile?: MyProfile; ok?: boolean };
-      if (!res.ok || !j.ok || !j.profile) { setMsg(a.saveFailed); return; }
+      // The status is SHOWN, not just returned. "Could not save" is the same
+      // sentence for a lapsed session (401), a backend that has not deployed the
+      // column yet (502) and a typo — three different problems, one screenshot.
+      if (!res.ok || !j.ok || !j.profile) { setMsg(`${a.saveFailed} (${res.status})`); return; }
       setMe(j.profile);
+      // Tell the rest of the app at once. The Home header, the Settings card
+      // and the status strip all show the caller — leaving them on the old
+      // name until the next full load is how a save looks like it failed.
+      void refreshMyName(j.profile.display_name ?? null);
       setMsg(j.profile.published ? a.savedPublic : a.savedHidden);
     } catch { setMsg(a.networkError); }
     finally { setSaving(false); }
@@ -122,8 +175,23 @@ export function ProfileEditor() {
           />
         )}
 
-        <input style={field} value={headline} onChange={(e) => setHeadline(e.target.value)}
-          placeholder={a.headlinePlaceholder} maxLength={160} />
+        {/* A display name, not a rename. The Pi username stays the identity —
+            it is what a follow, a report and a payout are keyed on — so the
+            handle is printed under the field and on every surface that shows
+            the name. `maxLength` matches the server's 40-char cap so the field
+            cannot accept text the save would silently truncate. */}
+        <input style={field} value={name} onChange={(e) => setName(e.target.value)}
+          placeholder={a.namePlaceholder} maxLength={40} />
+        {me?.username && (
+          <div style={{ fontSize: 11.5, color: C.subtext, marginTop: 5 }}>
+            {a.nameHint} <span style={{ color: C.text }}>@{me.username}</span>
+          </div>
+        )}
+
+        <div style={{ marginTop: 12 }}>
+          <input style={field} value={headline} onChange={(e) => setHeadline(e.target.value)}
+            placeholder={a.headlinePlaceholder} maxLength={160} />
+        </div>
 
         <div style={{ display: 'flex', gap: 8, marginTop: 12, overflowX: 'auto', paddingBottom: 4 }}>
           {CATEGORIES.map((c) => (
@@ -131,17 +199,38 @@ export function ProfileEditor() {
           ))}
         </div>
 
+        {/* Save and Publish are two different acts, and merging them cost a
+            person their name.
+
+            The only button an UNLISTED profile had was "Publish" — so there was
+            no way to save a name without also joining the public directory, and
+            somebody who (rightly) did not want to be listed had no way to save
+            at all. Saving now keeps `published` exactly where it is; listing
+            yourself is the separate button beside it. */}
         <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
-          <button style={{ ...goldBtn, opacity: saving ? 0.6 : 1 }} disabled={saving} onClick={() => save(true)}>
-            {me?.published ? a.save : a.publish}
+          <button style={{ ...goldBtn, opacity: saving ? 0.6 : 1 }} disabled={saving}
+            onClick={() => save(me?.published ?? false)}>
+            {a.save}
           </button>
-          {me?.published && (
-            <button disabled={saving} onClick={() => save(false)}
-              style={{ background: 'none', border: `1px solid ${C.border}`, color: C.subtext, borderRadius: 10, padding: '10px 16px', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
-              {a.hide}
-            </button>
-          )}
+          <button disabled={saving} onClick={() => save(!me?.published)}
+            style={{ background: 'none', border: `1px solid ${C.border}`, color: C.subtext, borderRadius: 10, padding: '10px 16px', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
+            {me?.published ? a.hide : a.publish}
+          </button>
         </div>
+
+        {/* Who can see you as ONLINE right now.
+            NOT gated on `published`, unlike the follower count: the green dot
+            appears to the people in your groups and to whoever follows you,
+            whether or not you are in the public directory. Hiding it behind
+            "publish" would leave the one switch that matters most reachable
+            only by people who had opted into something else. */}
+        <SwitchRow
+          label={a.showOnline}
+          hint={me?.showOnline === false ? a.showOnlineOff : a.showOnlineOn}
+          on={me?.showOnline !== false}
+          busy={saving}
+          onToggle={() => { void save(me?.published ?? false, undefined, me?.showOnline === false); }}
+        />
 
         {/* Who can see the follower count.
             `published` used to be one switch deciding everything a stranger
@@ -150,34 +239,13 @@ export function ProfileEditor() {
             Shown only once the profile is public, because until then there is
             no page for it to appear on. */}
         {me?.published && (
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: 12, marginTop: 16,
-            paddingTop: 14, borderTop: `1px solid ${C.border}`,
-          }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 13.5, fontWeight: 700, color: C.text }}>{a.showFollowers}</div>
-              <div style={{ fontSize: 11.5, color: C.subtext, marginTop: 3, lineHeight: 1.5 }}>
-                {me.showFollowers === false ? a.showFollowersOff : a.showFollowersOn}
-              </div>
-            </div>
-            <button
-              onClick={() => { void save(true, me.showFollowers === false); }}
-              disabled={saving}
-              aria-pressed={me.showFollowers !== false}
-              style={{
-                width: 46, height: 27, borderRadius: 999, flexShrink: 0, padding: 2,
-                border: `1px solid ${me.showFollowers !== false ? C.gold : C.border}`,
-                background: me.showFollowers !== false ? goldA(0.2) : 'transparent',
-                cursor: saving ? 'not-allowed' : 'pointer',
-                display: 'flex', justifyContent: me.showFollowers !== false ? 'flex-end' : 'flex-start',
-              }}
-            >
-              <span style={{
-                width: 21, height: 21, borderRadius: 999, display: 'block',
-                background: me.showFollowers !== false ? C.gold : C.subtext,
-              }} />
-            </button>
-          </div>
+          <SwitchRow
+            label={a.showFollowers}
+            hint={me.showFollowers === false ? a.showFollowersOff : a.showFollowersOn}
+            on={me.showFollowers !== false}
+            busy={saving}
+            onToggle={() => { void save(true, me.showFollowers === false); }}
+          />
         )}
 
         {msg && (

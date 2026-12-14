@@ -3,6 +3,8 @@
 // PUBLIC (no session) so they work as a Pi-community surface outside a login;
 // the caller's own profile + featured sync are authenticated. NEW-A: the gateway
 // URL is server-only (API_GATEWAY_URL) — never shipped to the client.
+import { APP_SOURCE } from '@/lib/app-source';
+
 const GW = process.env.API_GATEWAY_URL ?? '';
 
 const gwHeaders = (token?: string | null) => ({
@@ -19,6 +21,12 @@ export type Category = (typeof CATEGORIES)[number];
 // Connection Pro (reach only) — never trust.
 export interface DirectoryProfile {
   username:  string;
+  /**
+   * The person's own name. Optional and free-text — the HANDLE stays the
+   * identity, so every surface prints `@username` alongside this, never
+   * instead of it.
+   */
+  display_name?: string;
   headline:  string;
   category:  string;
   verified:  boolean;
@@ -37,6 +45,7 @@ export interface DirectoryProfile {
 // The caller's OWN editable profile.
 export interface MyProfile {
   username:  string;
+  display_name: string;
   headline:  string;
   category:  string;
   published: boolean;
@@ -45,6 +54,8 @@ export interface MyProfile {
   hasAvatar: boolean;
   /** Whether the public page states this person's follower count. */
   showFollowers: boolean;
+  /** Whether anyone may see this person as online right now. */
+  showOnline: boolean;
 }
 
 // A public shareable profile (published only).
@@ -54,6 +65,7 @@ export interface PublicProfile extends DirectoryProfile {
 
 const toCard = (o: Record<string, unknown>): DirectoryProfile => ({
   username:  String(o.username ?? ''),
+  display_name: String(o.display_name ?? ''),
   headline:  String(o.headline ?? ''),
   category:  String(o.category ?? 'builder'),
   verified:  Boolean(o.verified ?? false),
@@ -100,6 +112,7 @@ export async function resolveMyProfile(token: string | null): Promise<MyProfile 
     if (!p) return null;
     return {
       username:  String(p.username ?? ''),
+      display_name: String(p.display_name ?? ''),
       headline:  String(p.headline ?? ''),
       category:  String(p.category ?? 'builder'),
       published: Boolean(p.published ?? false),
@@ -110,6 +123,10 @@ export async function resolveMyProfile(token: string | null): Promise<MyProfile 
       // send the field yet leaves the switch where the data actually is —
       // rather than showing "off" on a profile whose count is still public.
       showFollowers: Boolean(p.show_followers ?? true),
+      // `?? true` matches the column default for the same reason: an older
+      // backend that does not send the field yet must not read as "hidden" on
+      // a profile whose presence is still visible.
+      showOnline: Boolean(p.show_online ?? true),
     };
   } catch { return null; }
 }
@@ -117,7 +134,11 @@ export async function resolveMyProfile(token: string | null): Promise<MyProfile 
 /** Save the caller's OWN profile (authenticated). Returns the saved profile or null. */
 export async function saveMyProfile(
   token: string | null,
-  input: { headline?: string; category?: string; published?: boolean; avatar_key?: string | null; show_followers?: boolean },
+  input: {
+    display_name?: string; headline?: string; category?: string;
+    published?: boolean; avatar_key?: string | null;
+    show_followers?: boolean; show_online?: boolean;
+  },
 ): Promise<MyProfile | null> {
   if (!GW || !token) return null;
   try {
@@ -127,9 +148,11 @@ export async function saveMyProfile(
     if (!res.ok) return null;
     const p = (await res.json().catch(() => ({})))?.data?.profile;
     return p ? {
-      username: String(p.username ?? ''), headline: String(p.headline ?? ''), category: String(p.category ?? 'builder'),
+      username: String(p.username ?? ''), display_name: String(p.display_name ?? ''),
+      headline: String(p.headline ?? ''), category: String(p.category ?? 'builder'),
       published: Boolean(p.published ?? false), verified: Boolean(p.verified ?? false), featured: Boolean(p.featured ?? false),
       hasAvatar: Boolean(p.has_avatar ?? false), showFollowers: Boolean(p.show_followers ?? true),
+      showOnline: Boolean(p.show_online ?? true),
     } : null;
   } catch { return null; }
 }
@@ -140,7 +163,7 @@ export async function saveMyProfile(
 export async function resolveProStatus(token: string | null): Promise<boolean> {
   if (!GW || !token) return false;
   try {
-    const res = await fetch(`${GW}/api/commerce/subscriptions/status`, { headers: gwHeaders(token), cache: 'no-store' });
+    const res = await fetch(`${GW}/api/commerce/subscriptions/status?app=${encodeURIComponent(APP_SOURCE)}`, { headers: gwHeaders(token), cache: 'no-store' });
     if (!res.ok) return false;
     const d = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     const root = (d.data ?? d) as Record<string, unknown>;

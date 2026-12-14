@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { jwtVerify }                 from 'jose';
+import { cookieDomainFor }           from '@/lib/cookie-domain';
+import { HUB_HOSTS }                 from '@/lib/pi-network';
+import { log }                       from '@/lib/observability/logger';
+import { firstUse }                  from '@/lib/sso-once';
 
 // Hub SSO landing — C-123 compliant (Pi Browser Session & Cookie Spec):
 //   LAW 2: Set-Cookie on 3xx responses is dropped by Pi Browser → cookies are
@@ -10,10 +14,12 @@ import { jwtVerify }                 from 'jose';
 const ALLOWED_AUDIENCES = [
   'https://connection.tecosystem.app',
   'https://tec-connection.vercel.app',
+  'https://connection-test.tecosystem.app',
 ];
 const DEFAULT_REDIRECT = '/app';
 
-// One-time-use tokens (replay guard — parity with the Hub callback).
+// This instance's own memory of used tokens: a quick first check only. The answer that holds for every
+// instance is auth-service's (`firstUse`, src/lib/sso-once.ts).
 const usedJtis = new Map<string, number>();
 const isJtiUsed = (jti: string): boolean => {
   const now = Date.now();
@@ -29,14 +35,30 @@ const markJtiUsed = (jti: string): void => {
 export async function GET(req: NextRequest) {
   const token       = req.nextUrl.searchParams.get('token');
   const rawRedirect = req.nextUrl.searchParams.get('redirect') ?? DEFAULT_REDIRECT;
-  // Block open redirect: only same-origin absolute paths (no //host, no scheme).
-  const redirect = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
-    ? rawRedirect : DEFAULT_REDIRECT;
+  // Block open redirect: only same-origin absolute paths (no //host, no /\host,
+  // no scheme).
+  const redirect = /^\/(?![/\\])/.test(rawRedirect) ? rawRedirect : DEFAULT_REDIRECT;
 
-  if (!token) return NextResponse.redirect(new URL(DEFAULT_REDIRECT, req.url));
+  // A token this landing cannot use → go on to the page, signed out, exactly as
+  // a visit without a token would (C-123 §7, §12). The Hub's Quest and campaign
+  // now open apps through here with a one-time token (tec-app #258); a token
+  // tapped twice, or older than its 5 minutes, must not end on a JSON error
+  // page — the worst case is the visit as it was before those links existed.
+  // No cookie is set on this 3xx (LAW 2), and the reason is logged, never shown.
+  const carryOn = (reason: string) => {
+    log.warn('auth.sso_callback_unusable', { reason });
+    const res = NextResponse.redirect(new URL(redirect, req.url));
+    res.headers.set('Cache-Control', 'no-store');
+    return res;
+  };
+
+  if (!token) return carryOn('no_token');
 
   const secret = process.env.SSO_SECRET;
-  if (!secret) return NextResponse.json({ error: 'sso_not_configured' }, { status: 503 });
+  if (!secret) {
+    log.error('auth.sso_not_configured', {});
+    return carryOn('not_configured');
+  }
 
   const encoded = new TextEncoder().encode(secret);
   let payload: Record<string, unknown> | null = null;
@@ -51,22 +73,31 @@ export async function GET(req: NextRequest) {
     } catch { /* try next audience */ }
   }
 
-  if (!payload) return NextResponse.redirect(new URL('/', req.url));
+  if (!payload) return carryOn('invalid_or_expired');
 
-  const jti = payload.jti as string | undefined;
-  if (jti) {
-    if (isJtiUsed(jti)) return NextResponse.json({ error: 'replay_detected' }, { status: 401 });
-    markJtiUsed(jti);
-  }
+  // A token with no jti cannot be checked for a second use, so it is not used at all (the engineering
+  // audit, 21 Nov 2026: it skipped the check entirely). The Hub and this app's pi-login always set one.
+  const jti = payload.jti;
+  if (typeof jti !== 'string' || !jti) return carryOn('no_jti');
+  if (isJtiUsed(jti)) return carryOn('replayed');
 
   const accessToken = payload.accessToken as string;
   const user        = payload.user as Record<string, unknown>;
-  if (!accessToken || !user) return NextResponse.redirect(new URL('/', req.url));
+  if (!accessToken || !user) return carryOn('incomplete');
+
+  // Once across every instance of every app — or not at all (P6).
+  const once = await firstUse(jti, accessToken);
+  if (once !== 'first') return carryOn(once);
+  markJtiUsed(jti);
 
   const csrf = crypto.randomUUID();
 
-  const cookieDomain =
-    process.env.COOKIE_DOMAIN ?? process.env.NEXT_PUBLIC_SSO_DOMAIN ?? undefined;
+  // Host-only wherever the configured domain does not cover this host — see
+  // cookie-domain.ts for why, and for the host that made it necessary.
+  const cookieDomain = cookieDomainFor(
+    req.nextUrl.hostname,
+    process.env.COOKIE_DOMAIN ?? process.env.NEXT_PUBLIC_SSO_DOMAIN ?? undefined,
+  );
   const cookieOpts = {
     httpOnly:    false,
     secure:      true,
@@ -77,7 +108,10 @@ export async function GET(req: NextRequest) {
     maxAge:      60 * 60 * 24,
   };
 
-  const userValue = encodeURIComponent(JSON.stringify(user));
+  // Raw JSON: `res.cookies.set` encodes the value itself. Encoding it here too
+  // put `%257B…` in the browser, and getStoredUser() (one decode) read nobody —
+  // every screen gated on usePiAuth() showed the sign-in again (2026-10-10).
+  const userValue = JSON.stringify(user);
 
   // Values for the document.cookie fallback (non-httpOnly cookies only; this
   // page is one-time via the jti guard). The script encodes values itself.
@@ -103,14 +137,45 @@ export async function GET(req: NextRequest) {
   // ADR-007/C-12 §3: this landing replaces the old 3xx chain (C-123 LAW 2),
   // so location.replace() below erases the hub referrer. Persist the
   // hub-entry signal per-tab — isHubNavigation() consults it (pi-payment.ts).
+  //
+  // BOTH Hub hosts (HUB_HOSTS, lib/pi-network.ts). This named only the Mainnet
+  // Hub, so an SSO hop from the TESTNET Hub set no flag and the app then
+  // treated a Hub-owned Pi session as its own — Pi.authenticate never answers
+  // and the buy ends in a 90s timeout with the wallet never opening.
+  var hubHosts = ${esc(JSON.stringify(HUB_HOSTS))};
+  // This page is served only for a token that verified: the visitor arrived
+  // through a signed handoff (the Hub grid, the campaign, the Quest, or this
+  // app's own sign-in). The payment tap reads it — see enteredByHandoff() in
+  // pi-payment.ts for why it matters.
+  try { sessionStorage.setItem('__tec_handoff_entry', '1'); } catch (e) {}
   try {
-    if (document.referrer.toLowerCase().indexOf('hub.tecosystem.app') !== -1) {
+    if (document.referrer &&
+        hubHosts.indexOf(new URL(document.referrer).hostname.toLowerCase()) !== -1) {
       sessionStorage.setItem('__tec_hub_entry', '1');
     }
   } catch (e) {}
   function setDocCookies() {
     for (var i = 0; i < cookies.length; i++) {
       var c = cookies[i];
+      // NOTE: no backticks anywhere in this script — it lives inside a template
+      // literal, and one would end the string mid-file.
+      //
+      // "partitioned" is deliberately NOT set here, and that is a REVERSAL.
+      // C-123 LAW 3 wants it and the server response above DOES set it, so
+      // adding it here looked like making the fallback consistent. What it
+      // actually removed was the UNPARTITIONED duplicate this fallback had
+      // always written beside the server's partitioned one. In any context
+      // where the partitioned copy is not sent — and Pi Browser is a custom
+      // WebView — that duplicate was the only cookie left.
+      //
+      // Not a theory: Mainnet Assets went intermittent the moment it shipped
+      // (uploads and mints hanging, ~2 successes in 12) and went steady again
+      // the moment it was reverted. The Testnet host is carried by the SERVER
+      // cookie (host-only + partitioned), not by this fallback, so nothing
+      // depends on the attribute being here.
+      //
+      // Host-only by omission of "domain" — deliberately: this runs in the
+      // browser, on whichever host served the page.
       document.cookie = c.name + '=' + encodeURIComponent(c.value) +
         '; path=/; max-age=' + c.maxAge + '; secure; samesite=none';
     }

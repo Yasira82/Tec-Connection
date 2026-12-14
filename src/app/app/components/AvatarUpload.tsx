@@ -17,6 +17,7 @@ import { useRef, useState, useEffect } from 'react';
 import { C, goldA } from '@/lib-client/palette';
 import { useTranslation } from '@/lib/i18n';
 import { downscaleImage, AVATAR_MAX_EDGE } from '@/lib-client/connection/downscaleImage';
+import { VISUALLY_HIDDEN } from '@/lib-client/visuallyHidden';
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const ACCEPT    = 'image/jpeg,image/png,image/webp';
@@ -85,9 +86,15 @@ export function AvatarUpload({
         headers: { 'Content-Type': blob.type || file.type },
         body: blob,
       });
-      const out = await res.json().catch(() => ({}));
+      const out = await res.json().catch(() => ({})) as { ok?: boolean; message?: string; step?: string };
       if (!res.ok || !out?.ok) {
-        setMsg(out?.message ?? a.uploadFailed);
+        // The STEP is shown, not swallowed. This upload is four hops — presign,
+        // PUT to R2, read the profile, attach the key — and "Upload failed" is
+        // the same sentence for all four. It works on one account and not
+        // another, which is exactly the case where a generic message costs a
+        // day and the step name costs a screenshot.
+        const detail = out?.step ? ` (${out.step} ${res.status})` : ` (${res.status})`;
+        setMsg((out?.message ?? a.uploadFailed) + detail);
         setPreview(null); return;
       }
 
@@ -167,7 +174,7 @@ export function AvatarUpload({
       </div>
 
       <input
-        ref={fileRef} type="file" accept={ACCEPT} hidden
+        ref={fileRef} type="file" accept={ACCEPT} style={VISUALLY_HIDDEN} tabIndex={-1} aria-hidden="true"
         onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); }}
       />
     </div>

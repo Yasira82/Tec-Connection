@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { inviteUrl, joinByInvite } from '@/lib-client/connection/useInvite';
 
 // The invite link, and the two things about it that are easy to get wrong.
@@ -86,4 +88,69 @@ describe('joinByInvite', () => {
     expect(call[0]).not.toContain('a-real-code');
     expect(JSON.parse(call[1].body)).toEqual({ code: 'a-real-code' });
   });
+});
+
+describe('the invite waits for the session before it is spent', () => {
+  const src = () =>
+    readFileSync(join(process.cwd(), 'src/app/app/page.tsx'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+
+  it('does not redeem until /api/auth/me has answered', () => {
+    // Arriving on an invite link means arriving without a session yet. The
+    // redemption fired on mount, was made logged-out, came back 401, and the
+    // screen said "That link is not valid any more" — about a link that was
+    // perfectly good.
+    expect(src()).toMatch(/if \(me\.loading\) return;/);
+    expect(src()).toMatch(/\[me\.loading, me\.authenticated\]/);
+  });
+
+  it('holds the code across a sign-in instead of losing it', () => {
+    // The code is stripped from the address bar on arrival, so once the first
+    // attempt failed there was nothing left to retry with.
+    expect(src()).toMatch(/sessionStorage\.setItem\(PENDING_INVITE/);
+    expect(src()).toMatch(/sessionStorage\.getItem\(PENDING_INVITE/);
+  });
+
+  it('clears the code once it is spent, however it went', () => {
+    // A success must not replay; a genuinely dead code must not re-fail on
+    // every visit for the rest of the session.
+    expect(src()).toMatch(/removeItem\(PENDING_INVITE/);
+  });
+
+  it('says SIGN IN rather than "not valid" when there is no session', () => {
+    expect(src()).toMatch(/setInviteState\('needsAuth'\)/);
+    expect(src()).toMatch(/inviteNeedsAuth/);
+  });
+
+  it('paints needsAuth as a next step, not an error', () => {
+    // Red on a good link tells somebody it is broken.
+    expect(src()).toMatch(/inviteState === 'failed' \? errorA\(0\.1\) : goldA/);
+  });
+});
+
+describe('the sign-in round trip keeps the invite', () => {
+  it('is READ by the landing, not dropped a second time', () => {
+    // The middleware fix is inert on its own: handleLogin hard-coded `/app`, so
+    // an invite that survived the bounce was thrown away here instead — and the
+    // person arrived signed in, on the right app, nowhere near the group.
+    const landing = readFileSync(join(process.cwd(), 'src/components/landing/Landing.tsx'), 'utf8');
+    expect(landing).toMatch(/searchParams\.get\('redirect'\)/);
+    // The origin half of this moved: it is now read from `window.location.origin`
+    // so a visitor on the paired Testnet host comes back to the host they were
+    // on (see return-to-same-origin.test.ts). What THIS test is about is the
+    // other half — that `target()` is still what decides the path, so an invite
+    // is not thrown away here. Pin that, and let the origin be pinned where it
+    // belongs.
+    expect(landing).toMatch(/ssoRedirect\(HUB_URL,[\s\S]{0,200}\$\{target\(\)\}`\)/);
+    expect(landing).toMatch(/router\.replace\(target\(\)\)/);
+  });
+
+  it('refuses a redirect that could leave the origin', () => {
+    // `//evil.com` is protocol-relative — browsers treat it as external, which
+    // is why startsWith('/') alone is not enough.
+    const landing = readFileSync(join(process.cwd(), 'src/components/landing/Landing.tsx'), 'utf8');
+    expect(landing).toMatch(/!raw\.startsWith\('\/\/'\)/);
+  });
+
 });
