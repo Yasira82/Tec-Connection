@@ -7,7 +7,10 @@ import { gatewayFetch } from '@/lib/gateway-fetch';
 
 // The upload goes to object storage, not the gateway; it still needs a deadline,
 // or a stalled PUT holds the function until the platform kills it (TEC-AUDIT-0033).
-const UPLOAD_TIMEOUT_MS = 60_000;
+// It must end inside `maxDuration` (30 s) with room left for the presign before it
+// and the save after it; a longer one would never fire (same finding as GPT review,
+// Tec-Explorer #75). 20 s carries the 3 MB cap at about 1.3 Mbit/s.
+const UPLOAD_TIMEOUT_MS = 20_000;
 
 // POST /api/bff/connection/stories/upload
 //
