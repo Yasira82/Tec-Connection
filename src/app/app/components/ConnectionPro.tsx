@@ -4,7 +4,7 @@
 // payment — this also satisfies the Pi Portal "Process a Transaction" checklist
 // step. ADR-007 dual-mode: Hub navigation → Mode 1 (Hub modal); standalone in Pi
 // Browser → Mode 2 (direct createU2APayment). Approves under PI_API_KEY_CONNECTION.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { C, goldA, successA } from '@/lib-client/palette';
 import { useTranslation } from '@/lib/i18n';
 import {
@@ -42,6 +42,9 @@ export function ConnectionPro() {
   const a = t.app;
   const [piReady, setPiReady] = useState(false);
   const [status,  setStatus]  = useState<Status>('idle');
+  // Set before the first await and released in `finally`: a second tap inside the
+  // same render still sees `status` as idle, so the ref is what refuses it.
+  const inFlight = useRef(false);
   const [message, setMessage] = useState('');
 
   const busy = status === 'creating' || status === 'paying';
@@ -125,7 +128,7 @@ export function ConnectionPro() {
   }, []);
 
   const handleUpgrade = async () => {
-    if (status === 'creating' || status === 'paying') return;
+    if (inFlight.current || status === 'creating' || status === 'paying') return;
 
     // ADR-007 (C-76): check Hub navigation FIRST — before any Pi SDK call.
     if (isHubNavigation() || (window as { __TEC_PI_FOREIGN_SESSION?: boolean }).__TEC_PI_FOREIGN_SESSION
@@ -135,6 +138,7 @@ export function ConnectionPro() {
     }
 
     // Mode 2 — standalone Pi Browser payment.
+    inFlight.current = true;
     setStatus('creating');
     setMessage('');
     setStage(null);
@@ -159,6 +163,8 @@ export function ConnectionPro() {
     } catch (err) {
       setStatus('error');
       setMessage(asText(err) || a.proFailed);
+    } finally {
+      inFlight.current = false;
     }
   };
 
