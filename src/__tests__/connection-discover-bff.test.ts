@@ -69,7 +69,7 @@ describe('GET /api/bff/connection/profile/me (own profile + featured reconcile)'
   it('lights up featured when the caller is live Pro + published', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(ok({ profile: { username: 'maya', headline: 'h', category: 'builder', published: true, verified: false, featured: false } })) // my profile
-      .mockResolvedValueOnce(ok({ subscription: { plan: 'PRO', isActive: true, isExpired: false } }))                                                                      // sub = Pro
+      .mockResolvedValueOnce(ok({ subscription: { plan: 'PRO', isActive: true, isExpired: false, current_period_end: '2099-01-01T00:00:00.000Z' } }))                                                                      // sub = Pro
       .mockResolvedValueOnce(ok({ updated: true }));                                                                                                     // featured PATCH
     const { GET } = await import('@/app/api/bff/connection/profile/me/route');
     const res  = await GET(makeReq({ method: 'GET', cookies: { tec_access_token: 'tok' } }));
@@ -107,13 +107,31 @@ describe('GET /api/bff/connection/followers (Pro Network Insights, gated)', () =
   it('Pro sees the full follower list with mutual flags', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(ok({ count: 2, followers: [{ username: 'a', mutual: true }, { username: 'b', mutual: false }] })) // backend
-      .mockResolvedValueOnce(ok({ subscription: { plan: 'PRO', isActive: true, isExpired: false } }));                                          // sub = Pro
+      .mockResolvedValueOnce(ok({ subscription: { plan: 'PRO', isActive: true, isExpired: false, current_period_end: '2099-01-01T00:00:00.000Z' } }));                                          // sub = Pro
     const { GET } = await import('@/app/api/bff/connection/followers/route');
     const res  = await GET(makeReq({ method: 'GET', cookies: { tec_access_token: 'tok' } }));
     const json = await res.json();
     expect(json.pro).toBe(true);
     expect(json.followers).toHaveLength(2);
     expect(json.followers[1]).toEqual({ username: 'b', mutual: false });
+    fetchSpy.mockRestore();
+  });
+
+  // The gate reads Pro with the shared fail-closed reader (readProState), the same one
+  // the Pro card and Settings use: a paid plan with no `isActive`, or with no period
+  // end, is not live Pro there, so it must not open the follower list here.
+  it.each([
+    ['no isActive',  { plan: 'PRO', isExpired: false, current_period_end: '2099-01-01T00:00:00.000Z' }],
+    ['no period end', { plan: 'PRO', isActive: true, isExpired: false }],
+  ])('a paid plan with %s does not open the list (fail closed, like the Pro card)', async (_label, sub) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(ok({ count: 2, followers: [{ username: 'a', mutual: true }, { username: 'b', mutual: false }] }))
+      .mockResolvedValueOnce(ok({ subscription: sub }));
+    const { GET } = await import('@/app/api/bff/connection/followers/route');
+    const res  = await GET(makeReq({ method: 'GET', cookies: { tec_access_token: 'tok' } }));
+    const json = await res.json();
+    expect(json.pro).toBe(false);
+    expect(json.followers).toEqual([]);
     fetchSpy.mockRestore();
   });
 });
