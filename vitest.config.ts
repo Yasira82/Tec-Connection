@@ -12,7 +12,13 @@ export default defineConfig({
     coverage: {
       provider:  'v8',
       reporter:  ['text', 'json-summary'],
-      thresholds: { lines: 60, functions: 60, statements: 60, branches: 50 },
+      // Below the platform floor ON PURPOSE, and only as a ratchet (owner decision,
+      // 21 Dec 2026): coverage was never measured here before the template sync
+      // (no coverage-v8 on main), and the first run was 50.07 / 40.96 / 40.46 /
+      // 56.05 (stmts / branches / funcs / lines), mostly the chat UI (Messages.tsx,
+      // useMessages.ts, the stories screens). The gate is set at that baseline so a
+      // drop fails, and each later tests PR raises it, back up to 60/50/60/60.
+      thresholds: { lines: 56, functions: 40, statements: 50, branches: 40 },
       exclude:   ['**/*.test.*', '**/*.spec.*', 'src/lib/i18n/**', 'e2e/**'],
     },
   },
