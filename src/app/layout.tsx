@@ -15,10 +15,14 @@ import { ArrivalReport } from '@/components/pioneer/ArrivalReport';
 import { QuestReturn } from '@/components/pioneer/QuestReturn';
 import { SessionExpiredNotice } from '@/components/session/SessionExpiredNotice';
 import { SAFE_BOTTOM_BOOT_SCRIPT } from '@/lib/safe-bottom';
+import { APP_META } from '@/lib/app-meta';
 
 export const metadata: Metadata = {
-  title:       'TEC Connection',
-  description: 'TEC Connection — your economic relationship graph on Pi Network',
+  title:       APP_META.name,
+  description: APP_META.description,
+  applicationName: APP_META.name,
+  openGraph: { title: APP_META.name, description: APP_META.description, siteName: APP_META.name, type: 'website' },
+  twitter:   { card: 'summary', title: APP_META.name, description: APP_META.description },
 };
 
 export default async function RootLayout({

@@ -344,10 +344,15 @@ describe('no component paints a raw colour', () => {
    *   · layout — the two `theme-color` metas. A <meta> content attribute is not
    *     CSS; it takes a literal, and there are already two of them, one per
    *     scheme, which is the whole point.
+   *   · app-meta — the template's single source for the theme colour (App
+   *     Excellence Standard E11). The manifest's `theme_color` and
+   *     `background_color` and the layout metadata read it; none of them is CSS,
+   *     so it is a literal for the same reason as the metas above.
    */
   const EXEMPT_FILES = [
     'app/api/auth/sso-callback/route.ts',
     'app/layout.tsx',
+    'lib/app-meta.ts',
     // `next/og` renders through Satori, which resolves NO custom properties —
     // a `var(--tec-gold)` there paints nothing at all. Same constraint as the
     // pre-stylesheet SSO landing, and the KB says explicitly not to "fix"
