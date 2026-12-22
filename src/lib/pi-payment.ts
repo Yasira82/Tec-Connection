@@ -49,8 +49,7 @@ export interface PaymentResult {
 }
 
 // APP_SOURCE slug — payment-service resolves PI_API_KEY_CONNECTION from this (C-12 §11).
-const APP_SOURCE = 'connection';
-
+import { APP_SOURCE } from './app-source';
 import { hubPaymentOrigin, isHubReferrer } from '@/lib/pi-network';
 import { piSession } from '@/lib/pi/pi-session';
 import { PiRuntime } from '@/lib/pi/PiRuntime';
