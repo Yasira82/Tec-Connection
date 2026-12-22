@@ -16,6 +16,7 @@
 // `take: 60`, so a count derived from the returned array would silently freeze at
 // 60 and start understating the network the moment it grew past it. A number on
 // the front door has to be true or absent; the avatars are true.
+import { safePath } from '@/lib/safe-path';
 import { useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -56,8 +57,7 @@ export function Landing({
     if (typeof window === 'undefined') return '/app';
     let raw = '';
     try { raw = new URL(window.location.href).searchParams.get('redirect') ?? ''; } catch { raw = ''; }
-    const safe = raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/\\') && raw.length < 512;
-    return safe ? raw : '/app';
+    return raw.length < 512 ? safePath(raw, '/app') : '/app';
   };
 
   useEffect(() => {

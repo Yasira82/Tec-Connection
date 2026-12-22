@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { safePath } from '@/lib/safe-path';
 import { LOCALE_COOKIE, LOCALE_COOKIE_OPTIONS, isLocale } from '@/lib/i18n/locales';
 
 // Set the visitor's language and send them back where they were.
@@ -15,19 +16,9 @@ import { LOCALE_COOKIE, LOCALE_COOKIE_OPTIONS, isLocale } from '@/lib/i18n/local
 // still looking like connection.tecosystem.app.
 export const dynamic = 'force-dynamic';
 
-function safeNext(raw: string | null): string {
-  if (!raw) return '/';
-  // Must be a root-relative path. `//evil.com` and `/\evil.com` are
-  // protocol-relative URLs that browsers follow off-origin, so they are refused
-  // alongside anything carrying a scheme.
-  if (!raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return '/';
-  if (raw.includes('://')) return '/';
-  return raw;
-}
-
 export async function GET(req: NextRequest) {
   const lang = req.nextUrl.searchParams.get('lang');
-  const next = safeNext(req.nextUrl.searchParams.get('next'));
+  const next = safePath(req.nextUrl.searchParams.get('next'), '/');
 
   const res = NextResponse.redirect(new URL(next, req.nextUrl.origin));
 

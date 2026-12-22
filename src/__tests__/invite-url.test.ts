@@ -147,10 +147,10 @@ describe('the sign-in round trip keeps the invite', () => {
   });
 
   it('refuses a redirect that could leave the origin', () => {
-    // `//evil.com` is protocol-relative — browsers treat it as external, which
-    // is why startsWith('/') alone is not enough.
+    // The rule itself is lib/safe-path.ts, with its own tests; a check made here by hand is what it replaced.
     const landing = readFileSync(join(process.cwd(), 'src/components/landing/Landing.tsx'), 'utf8');
-    expect(landing).toMatch(/!raw\.startsWith\('\/\/'\)/);
+    expect(landing).toMatch(/safePath\(raw, '\/app'\)/);
+    expect(landing).not.toMatch(/raw\.startsWith/);
   });
 
 });

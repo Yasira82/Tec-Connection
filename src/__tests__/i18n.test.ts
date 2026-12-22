@@ -155,8 +155,7 @@ describe('placeholder filling', () => {
 });
 
 describe('/api/locale redirect target (open-redirect guard)', () => {
-  // safeNext is not exported — the route is the unit under test, so the rule is
-  // asserted through it. Each of these is a real bypass of a naive
+  // The rule is lib/safe-path.ts; this asserts the route through it. Each of these is a real bypass of a naive
   // `startsWith('/')` check.
   const load = async () => (await import('@/app/api/locale/route')).GET;
   const call = async (url: string) => {
@@ -177,6 +176,11 @@ describe('/api/locale redirect target (open-redirect guard)', () => {
     const u = await call('https://connection.tecosystem.app/api/locale?lang=vi&next=%2F%2Fevil.com');
     expect(u.host).toBe('connection.tecosystem.app');
     expect(u.pathname).toBe('/');
+  });
+
+  it('refuses what a browser reads as another host', async () => {
+    const u = await call('https://connection.tecosystem.app/api/locale?lang=vi&next=%2F%09%2Fevil.com');
+    expect([u.host, u.pathname]).toEqual(['connection.tecosystem.app', '/']);
   });
 
   it('refuses a backslash-smuggled URL', async () => {
