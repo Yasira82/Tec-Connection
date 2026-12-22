@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { isModerator, moderationConfigured, sessionUsername } from '@/lib/connection/moderators';
+import { isModerator, moderationConfigured } from '@/lib/connection/moderators';
 import { gatewayFetch } from '@/lib/gateway-fetch';
+import { verifiedSession } from '@/lib/auth/verified-session';
 
 // POST /api/bff/connection/moderation/<id>/resolve  { status, resolution? }
 //
@@ -21,10 +22,10 @@ const GW = process.env.API_GATEWAY_URL ?? '';
 const STATUSES = ['REVIEWED', 'ACTIONED', 'DISMISSED'] as const;
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const token = req.cookies.get('tec_access_token')?.value ?? '';
-  if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const who = await verifiedSession(req.cookies);
+  if (!who) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const me = sessionUsername(req.cookies.get('tec_user')?.value);
+  const me = who.username;
   // 404 rather than 403 — consistent with the queue, and for the same reason.
   if (!moderationConfigured || !isModerator(me)) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });

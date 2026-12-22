@@ -41,21 +41,3 @@ export function isModerator(username: string | null | undefined): boolean {
 
 /** Whether moderation is configured at all — lets the UI say so instead of 403ing blankly. */
 export const moderationConfigured = LIST.length > 0;
-
-/**
- * The Pi username of the current session, from the `tec_user` cookie.
- *
- * The cookie is written by the Hub and read here — the same source every other
- * server-side identity check in this app uses. It is never taken from a body or
- * a query param (C-107 / P6).
- */
-export function sessionUsername(cookieValue: string | undefined): string | null {
-  if (!cookieValue) return null;
-  try {
-    let u: Record<string, unknown>;
-    // Written encoded on some paths and plain on others; both are read.
-    try { u = JSON.parse(cookieValue); } catch { u = JSON.parse(decodeURIComponent(cookieValue)); }
-    const name = (u?.piUsername ?? u?.username ?? '') as unknown;
-    return typeof name === 'string' && name ? name : null;
-  } catch { return null; }
-}

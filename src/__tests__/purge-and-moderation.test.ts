@@ -113,13 +113,4 @@ describe('moderator allowlist', () => {
     expect(isModerator('')).toBe(false);
     expect(isModerator(null)).toBe(false);
   });
-
-  it('reads the username from the session cookie, encoded or plain', async () => {
-    const { sessionUsername } = await import('@/lib/connection/moderators');
-    const user = { piUsername: 'yasser172', id: 'u1' };
-    expect(sessionUsername(JSON.stringify(user))).toBe('yasser172');
-    expect(sessionUsername(encodeURIComponent(JSON.stringify(user)))).toBe('yasser172');
-    expect(sessionUsername(undefined)).toBeNull();
-    expect(sessionUsername('not json')).toBeNull();
-  });
 });
