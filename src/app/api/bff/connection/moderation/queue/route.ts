@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { isModerator, moderationConfigured, sessionUsername } from '@/lib/connection/moderators';
+import { isModerator, moderationConfigured } from '@/lib/connection/moderators';
 import { gatewayFetch } from '@/lib/gateway-fetch';
+import { verifiedSession } from '@/lib/auth/verified-session';
 
 // GET /api/bff/connection/moderation/queue?status=OPEN
 //
@@ -27,9 +28,9 @@ const GW = process.env.API_GATEWAY_URL ?? '';
 const notFound = () => NextResponse.json({ error: 'Not found' }, { status: 404 });
 
 export async function GET(req: NextRequest) {
-  const token = req.cookies.get('tec_access_token')?.value ?? '';
-  if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  const me = sessionUsername(req.cookies.get('tec_user')?.value);
+  const who = await verifiedSession(req.cookies);
+  if (!who) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const me = who.username;
   if (!moderationConfigured || !isModerator(me)) return notFound();
   if (!GW || !process.env.INTERNAL_SECRET) {
     return NextResponse.json({ error: 'Service unavailable' }, { status: 503 });

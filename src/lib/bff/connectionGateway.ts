@@ -9,13 +9,6 @@ import { gatewayFetch } from '@/lib/gateway-fetch';
 //            never a body/query param (C-107 / P6). Fail closed: no session → 401.
 const GW = process.env.API_GATEWAY_URL ?? '';
 
-const getUserId = (req: NextRequest): string => {
-  try {
-    const u = JSON.parse(decodeURIComponent(req.cookies.get('tec_user')?.value ?? ''));
-    return u?.id ?? u?.sub ?? u?.piId ?? '';
-  } catch { return ''; }
-};
-
 type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 /**
@@ -35,14 +28,12 @@ export async function callConnection(
 ): Promise<{ status: number; data: Record<string, unknown> }> {
   if (!GW) return { status: 503, data: { error: 'Service unavailable' } };
 
-  const token  = req.cookies.get('tec_access_token')?.value ?? '';
-  const userId = getUserId(req);
-  if (!token || !userId) return { status: 401, data: { error: 'Unauthorized' } };
+  const token = req.cookies.get('tec_access_token')?.value ?? '';
+  if (!token) return { status: 401, data: { error: 'Unauthorized' } };
 
   const headers: Record<string, string> = {
     Authorization:  `Bearer ${token}`,
     'x-request-id': crypto.randomUUID(),
-    'x-user-id':    userId,
   };
   if (process.env.INTERNAL_SECRET) headers['x-internal-key'] = process.env.INTERNAL_SECRET;
 
