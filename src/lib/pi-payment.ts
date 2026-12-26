@@ -49,8 +49,7 @@ export interface PaymentResult {
 }
 
 // APP_SOURCE slug — payment-service resolves PI_API_KEY_CONNECTION from this (C-12 §11).
-const APP_SOURCE = 'connection';
-
+import { APP_SOURCE } from './app-source';
 import { hubPaymentOrigin, isHubReferrer } from '@/lib/pi-network';
 import { piSession } from '@/lib/pi/pi-session';
 import { PiRuntime } from '@/lib/pi/PiRuntime';
@@ -156,7 +155,12 @@ export const createU2APayment = async (
     const at = (s: PaymentStage) => { stage = s; try { onStage?.(s); } catch { /* observer only */ } };
     // The stage rides on EVERY outcome — cancelled and completed too, not only
     // errors. A success that took the unexpected route is worth seeing as well.
-    const done = (result: PaymentResult) => { if (settled) return; settled = true; clearTimeout(timer); resolve({ ...result, stage }); };
+    let asking = 0;   // approval requests that may still go through, or have
+    let approval: ReturnType<typeof setTimeout> | undefined;
+    const done = (result: PaymentResult) => {
+      if (settled) return;
+      settled = true; clearTimeout(timer); clearTimeout(approval); resolve({ ...result, stage });
+    };
     const timer = setTimeout(() => done({ status: 'error', success: false, message: PI_WALLET_DID_NOT_OPEN }), 90_000);
     at('authenticating');
 
@@ -176,6 +180,7 @@ export const createU2APayment = async (
       done({ status: 'error', success: false, message: 'Pi auth failed — please try again.' });
       return;
     }
+    if (settled) return;   // Pi answered after the wait was over: the wallet must not open behind the message
     at('authenticated');
 
     try {
@@ -184,6 +189,18 @@ export const createU2APayment = async (
         { amount, memo, metadata: { ...metadata, internalId } },
         {
           onReadyForServerApproval: async (piPaymentId: string) => {
+            // The visitor was already told this payment ended: without an approval it cannot go through.
+            if (settled) return;
+            // The wallet is open, so «it did not open» is over. How long the visitor takes in it is theirs.
+            clearTimeout(timer);
+            // Our own approval has a wait of its own. Pi may ask several times; it is one wait for all of them.
+            approval ??= setTimeout(
+              () => done({ status: 'error', success: false, message: APPROVAL_TOO_SLOW }), APPROVAL_WAIT_MS);
+            // One that fails ends the payment only when none has gone through and none is still on its way.
+            const failed = (message: string) => {
+              if (asking === 0) done({ status: 'error', success: false, message });
+            };
+            asking += 1;
             at('approving');
             try {
               const res = await fetch('/api/bff/payment/approve', {
@@ -195,12 +212,11 @@ export const createU2APayment = async (
                   ...(piSession.accessToken ? { pi_access_token: piSession.accessToken } : {}),
                 }),
               });
-              if (res.ok) at('approved');
-              if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                done({ status: 'error', success: false, message: (err as Record<string, unknown>)?.error as string ?? 'Approve failed' });
-              }
-            } catch (err) { done({ status: 'error', success: false, message: String(err) }); }
+              if (res.ok) { clearTimeout(approval); at('approved'); return; }
+              const err = await res.json().catch(() => ({}));
+              asking -= 1;
+              failed((err as Record<string, unknown>)?.error as string ?? 'Approve failed');
+            } catch (err) { asking -= 1; failed(String(err)); }
           },
           onReadyForServerCompletion: async (piPaymentId: string, txid: string) => {
             at('completing');
@@ -231,6 +247,13 @@ export const createU2APayment = async (
     }
   });
 };
+
+/** Longer than the server's own 30 second limit on the gateway (lib/gateway-fetch.ts), so its answer comes first. */
+export const APPROVAL_WAIT_MS = 45_000;
+
+/** The approval may still have reached the server, so this never says that nothing was paid or to pay again at once. */
+export const APPROVAL_TOO_SLOW =
+  'The payment could not be approved in time. Close the Pi payment screen, and check your plan before you try again.';
 
 /**
  * Shown when Pi never opened the wallet. After several Pi apps in one Pi
